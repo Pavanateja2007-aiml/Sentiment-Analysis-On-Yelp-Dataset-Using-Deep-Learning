@@ -331,6 +331,82 @@ The maximum epoch count is not necessarily the number of epochs completed. The T
 
 ---
 
+## Training, Validation, and Testing: Separate Results and Analysis
+
+These three stages measure different things and must not be mixed into one accuracy figure.
+
+- **Training accuracy / training loss:** measured on the examples used to update model weights. Training accuracy indicates how well the model fits the data it learns from; training loss is the optimization objective on those examples.
+- **Validation accuracy / validation loss:** measured on a separate subset during training. These values help monitor generalization, compare checkpoints, and trigger early stopping or learning-rate changes. Validation data is not used for gradient updates.
+- **Test accuracy / test loss:** measured on a held-out subset after model selection. This is the final evaluation on unseen examples. Test metrics should not be used to tune the model.
+
+### Best-checkpoint training and validation values
+
+The following values are taken from the notebook logs at the checkpoint selected by the training callback. For CNN, BiLSTM, GRU, CNN + BiLSTM, and DistilBERT, the selected checkpoint corresponds to the minimum recorded validation loss. The Attention experiment selects its checkpoint using validation AUC, so its selected epoch is not necessarily the minimum-validation-loss epoch.
+
+| Model | Selected epoch | Training accuracy | Training loss | Validation accuracy | Validation loss |
+|---|---:|---:|---:|---:|---:|
+| CNN | 1 | 0.9425 (94.25%) | 0.1467 | 0.9622 (96.22%) | 0.1005 |
+| BiLSTM | 1 | 0.9283 (92.83%) | 0.1846 | 0.9530 (95.30%) | 0.1265 |
+| Bidirectional GRU | 2 | 0.9619 (96.19%) | 0.1068 | 0.9567 (95.67%) | 0.1156 |
+| CNN + BiLSTM | 2 | 0.9660 (96.60%) | 0.0946 | 0.9566 (95.66%) | 0.1180 |
+| CNN + BiLSTM + Attention | 1 | 0.9331 (93.31%) | 0.1656 | 0.9576 (95.76%) | 0.1121 |
+| DistilBERT | 2 | 0.9799 (97.99%) | 0.0725 | 0.9730 (97.30%) | 0.1030 |
+
+*Note:* The TensorFlow values above are the epoch-end metrics printed in the notebook logs. DistilBERT values are the explicitly printed epoch training and validation metrics. They are not recomputed from the CSV files.
+
+### Final held-out test results
+
+| Model | Test accuracy | Test loss |
+|---|---:|---:|
+| CNN | 0.9629 (96.29%) | 0.1010 |
+| BiLSTM | 0.9521 (95.21%) | 0.1316 |
+| Bidirectional GRU | 0.9544 (95.44%) | Not present in final summary |
+| CNN + BiLSTM | 0.9564 (95.64%) | Not present in final summary |
+| CNN + BiLSTM + Attention | 0.9542 (95.42%) | 0.1202 |
+| DistilBERT | 0.9762 (97.62%) | 0.088920 |
+
+The test accuracy, precision, recall, F1-score, and ROC-AUC are also reported in the [Results and Model Comparison](#results-and-model-comparison) table. “Not present in final summary” means the notebook's saved final evaluation output did not provide a test-loss value; it must not be estimated from training or validation loss.
+
+### Generalization-gap analysis
+
+The table below compares the selected-checkpoint training accuracy with final test accuracy, and validation accuracy with final test accuracy. Differences are in **percentage points (pp)**, calculated as the first value minus the second value.
+
+| Model | Training − test accuracy | Validation − test accuracy | Interpretation |
+|---|---:|---:|---|
+| CNN | −2.04 pp | −0.07 pp | Test accuracy is close to validation accuracy; the selected checkpoint generalizes well on this run. |
+| BiLSTM | −2.39 pp | +0.09 pp | Test and validation accuracy are very close; no large accuracy gap is visible. |
+| Bidirectional GRU | +0.75 pp | +0.23 pp | Small train-to-test and validation-to-test gaps. |
+| CNN + BiLSTM | +0.96 pp | +0.02 pp | Small train-to-test gap; validation and test accuracy are nearly identical. |
+| CNN + BiLSTM + Attention | −2.11 pp | +0.34 pp | Test accuracy is slightly below validation accuracy. |
+| DistilBERT | +0.37 pp | −0.32 pp | Small difference between training, validation, and test accuracy. |
+
+A negative training-minus-test value means the test accuracy is higher than the recorded training accuracy. This can happen because training metrics are averaged while weights are changing during an epoch, and because training-time regularization (such as dropout) affects training differently from evaluation. It does not mean the test set was used for training.
+
+### Loss behaviour and overfitting analysis
+
+Loss measures the model's prediction error under its chosen loss function; lower is better when comparing the same model and evaluation setup.
+
+- **CNN:** training loss decreased to 0.1467 in the selected epoch; validation loss was 0.1005 and test loss was 0.1010. The validation loss rose in later logged epochs, so early stopping restored epoch 1.
+- **BiLSTM:** selected-epoch training loss was 0.1846, validation loss 0.1265, and test loss 0.1316. Later validation loss did not improve, and early stopping restored epoch 1.
+- **GRU:** training loss at the selected epoch was 0.1068 and validation loss 0.1156. Validation loss later increased to 0.1851 by epoch 5; early stopping restored epoch 2.
+- **CNN + BiLSTM:** selected-epoch training loss was 0.0946 and validation loss 0.1180. Training loss continued to fall while validation loss rose to 0.1922 by epoch 5, indicating increasing overfitting after the selected checkpoint. Early stopping restored epoch 2.
+- **CNN + BiLSTM + Attention:** selected-epoch training loss was 0.1656 and validation loss 0.1121. The checkpoint was selected by validation AUC (0.99204); validation loss subsequently increased, reaching 0.1737 in epoch 5. The best-AUC checkpoint was restored.
+- **DistilBERT:** training loss decreased from 0.1462 to 0.0725 and then 0.0372. Validation loss was 0.0938, 0.1030, and 0.1293 across epochs 1–3. The epoch 2 checkpoint had the highest validation accuracy (0.9730); the epoch 3 training loss fell further while validation loss increased, a sign of overfitting.
+
+**Overall interpretation:** the gap between training and validation loss is often more informative for detecting overfitting than training accuracy alone. In several runs, training loss continued to decrease while validation loss increased. Early stopping and checkpoint restoration helped retain earlier weights that generalized better to held-out data.
+
+### How to interpret the three stages correctly
+
+1. Use **training metrics** to understand optimization and how well the model fits its learning examples.
+2. Use **validation metrics** to select the checkpoint and tune training decisions.
+3. Use **test metrics once at the end** to estimate performance on unseen data.
+4. Do not select the “best” model based on test accuracy if the test set is intended to remain an unbiased final evaluation.
+5. Do not directly compare raw loss values across different architectures unless the loss definitions, label processing, and evaluation sets are aligned.
+
+**Research caution:** these six runs have different dataset sizes and independently generated train/validation/test splits. The gaps above describe each saved run, but they do not establish a fair architecture ranking. A controlled comparison requires one shared, fixed, stratified split and identical evaluation examples for all six models.
+
+---
+
 ## Results and Model Comparison
 
 The following values are the final test metrics printed by each notebook. Values are shown at the precision available in the experiment output.
